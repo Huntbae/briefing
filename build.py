@@ -8,6 +8,10 @@ data/issues/YYYY-MM-DD.json 을 읽어 다음을 만든다.
   - /about/index.html       소개·구독·개인정보 안내
   - /feed.xml               RSS 2.0
   - /mail/YYYY-MM-DD.html   메일 요약판(Apps Script가 가져가 발송)
+  - /sitemap.xml, /robots.txt  검색엔진용 목록
+
+방문 통계: site.json 의 ga_measurement_id 가 있으면 모든 웹 페이지에 Google 애널리틱스 4 코드와
+/assets/track.js(기사 단위 표식)를 넣는다. 메일 요약판에는 스크립트를 넣지 않고 링크에 utm 표식만 붙인다.
 
 외부 패키지 없이 표준 라이브러리만 쓴다.
 """
@@ -42,6 +46,18 @@ def load_config() -> dict:
 CONFIG = load_config()
 SUBSCRIBE_APP = CONFIG.get("subscribe_url", "").strip()  # Apps Script 웹앱 /exec 주소
 SUBSCRIBE_PATH = "/subscribe/"  # 사이트 안의 고정 주소(웹앱으로 넘겨 줌)
+GA_ID = CONFIG.get("ga_measurement_id", "").strip()  # Google 애널리틱스 4 측정 ID(G-...). 비우면 측정하지 않음
+
+# 방문 통계 코드. ?notrack=1 로 한 번 들어오면 그 브라우저는 집계에서 빠진다(?notrack=0 으로 해제).
+_ANALYTICS_TEMPLATE = """<script>
+(function(){var K='mr_notrack',q=location.search;try{if(/[?&]notrack=1/.test(q))localStorage.setItem(K,'1');if(/[?&]notrack=0/.test(q))localStorage.removeItem(K);if(localStorage.getItem(K)==='1')window['ga-disable-__GA_ID__']=true;}catch(e){}})();
+</script>
+<script async src="https://www.googletagmanager.com/gtag/js?id=__GA_ID__"></script>
+<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','__GA_ID__');</script>
+<script defer src="/assets/track.js"></script>
+"""
+ANALYTICS_HEAD = _ANALYTICS_TEMPLATE.replace("__GA_ID__", GA_ID) if GA_ID else ""
+FOOT_STATS = ('<p class="muted">이 사이트는 방문 통계를 수집합니다. <a href="/about/#stats">방문 통계 안내</a></p>' if GA_ID else "")
 
 e = html.escape
 
@@ -99,7 +115,7 @@ def page(title: str, body: str, description: str = TAGLINE, canonical: str = SIT
 <link rel="alternate" type="application/rss+xml" title="{BRAND}" href="/feed.xml">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 <link rel="stylesheet" href="/assets/style.css">
-</head>
+{ANALYTICS_HEAD}</head>
 <body>
 <header class="site-head">
   <div class="wrap head-row">
@@ -114,6 +130,7 @@ def page(title: str, body: str, description: str = TAGLINE, canonical: str = SIT
   <div class="wrap">
     <p><strong>{BRAND}</strong> · 발행 {e(PUBLISHER)} · <a href="mailto:{CONTACT}">{CONTACT}</a> · <a href="{HOME}">huntbae.com</a></p>
     <p class="muted">기사 원문 저작권은 각 언론사·기관에 있습니다. 이 페이지의 요약은 발행인이 새로 쓴 글이며, 수치는 표기된 출처 기준입니다. 투자 권유가 아닙니다.</p>
+    {FOOT_STATS}
   </div>
 </footer>
 </body>
@@ -155,7 +172,7 @@ def render_issue_body(issue: dict) -> str:
     parts = []
     sample = '<span class="badge">견본</span>' if issue.get("sample") else ""
     parts.append(
-        f"""<article class="issue">
+        f"""<article class="issue" data-date="{e(issue['date'])}">
 <p class="meta">제{issue['issue_no']}호 · {kdate(issue['date'])} · 기준 {e(issue['cutoff'])} {sample}</p>
 <h1>{e(issue['headline'])}</h1>
 <p class="lead">{e(issue['lead'])}</p>"""
@@ -207,7 +224,7 @@ def render_issue_body(issue: dict) -> str:
     parts.append(f'<section><h2>다가오는 일정</h2><ul class="cal">{cal}</ul></section>')
 
     chk = "".join(f"<li>{e(c)}</li>" for c in issue["checklist"])
-    parts.append(f'<section class="check"><h2>경영자 체크리스트</h2><ul>{chk}</ul></section>')
+    parts.append(f'<section class="check" id="checklist"><h2>경영자 체크리스트</h2><ul>{chk}</ul></section>')
 
     parts.append(
         (f'<section class="cta"><p>매일 아침 메일로 받아 보시려면 <a class="btn" href="{SUBSCRIBE_PATH}">무료 구독 신청</a></p></section></article>'
@@ -262,6 +279,17 @@ def render_subscribe() -> str:
 """
 
 
+def stats_block() -> str:
+    """방문 통계 수집 고지(/about/#stats). 측정 ID가 없으면 싣지 않는다."""
+    if not GA_ID:
+        return ""
+    return """<section id="stats"><h2>방문 통계 안내</h2><ul>
+<li>이 사이트와 www.huntbae.com은 Google 애널리틱스로 방문 통계를 수집합니다. 어떤 글이 많이 읽히는지 알아 편집에 반영하기 위한 것입니다.</li>
+<li>수집하는 것은 방문한 페이지, 머문 시간, 들어온 경로(검색·메일·링크), 대략적인 지역, 기기 종류입니다. 이름·이메일 같은 개인을 알아볼 수 있는 정보는 수집하지 않으며, 구독자 명단과 연결하지도 않습니다.</li>
+<li>이를 위해 브라우저에 쿠키가 저장됩니다. 메일에서 넘어오는 링크에는 "메일에서 온 방문"임을 나타내는 표식이 붙지만 누가 눌렀는지는 담기지 않습니다.</li>
+<li>집계에서 빠지려면 <a href="/?notrack=1">이 링크</a>를 한 번 누르십시오(해당 브라우저에 적용, <a href="/?notrack=0">다시 포함</a>). Google이 제공하는 <a href="https://tools.google.com/dlpage/gaoptout" rel="noopener" target="_blank">차단 부가기능</a>을 쓰셔도 됩니다.</li></ul></section>"""
+
+
 def render_about() -> str:
     body = f"""<article class="issue">
 <h1>{BRAND} 소개</h1>
@@ -278,6 +306,7 @@ def render_about() -> str:
 <li>오류는 이 웹 페이지에서 고치고 정정 사실을 표시합니다.</li></ul></section>
 <section><h2>메일로 받기</h2>
 {subscribe_block()}</section>
+{stats_block()}
 <section><h2>발행인</h2><p>{e(PUBLISHER)} · <a href="{HOME}">huntbae.com</a> · <a href="mailto:{CONTACT}">{CONTACT}</a></p></section>
 </article>"""
     return page(f"소개·구독 — {BRAND}", body, canonical=SITE_URL + "/about/")
@@ -304,6 +333,12 @@ def render_feed(issues: list[dict]) -> str:
 
 
 # -------------------------------------------------------------- mail digest
+def utm(url: str, date: str, content: str) -> str:
+    """메일에서 사이트로 오는 링크에 출처 표식을 붙인다(누가 눌렀는지는 담지 않는다)."""
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}utm_source=newsletter&utm_medium=email&utm_campaign=morning-radar-{date}&utm_content={content}"
+
+
 def render_mail(issue: dict) -> str:
     """메일 클라이언트용 요약판. 표 레이아웃 + 인라인 스타일만 쓴다.
 
@@ -328,7 +363,7 @@ def render_mail(issue: dict) -> str:
         rows = []
         for n, it in enumerate(sec["items"], 1):
             more = (
-                f'<p style="margin:4px 0 0;{font}font-size:13px"><a href="{e(url)}#{e(sec["id"])}-{n}" style="color:#4472c4">파급효과 분석 더보기 &rarr;</a></p>'
+                f'<p style="margin:4px 0 0;{font}font-size:13px"><a href="{e(utm(url, issue["date"], "more-" + sec["id"] + "-" + str(n)))}#{e(sec["id"])}-{n}" style="color:#4472c4">파급효과 분석 더보기 &rarr;</a></p>'
                 if it.get("impact") else ""
             )
             rows.append(
@@ -370,15 +405,27 @@ def render_mail(issue: dict) -> str:
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{radar}</table></td></tr>
 <tr><td style="padding:18px 24px 0;{font}"><p style="margin:0 0 6px;font-size:12px;font-weight:700;color:#4472c4;letter-spacing:1px">경영자 체크리스트</p>
 <ul style="margin:0;padding-left:18px;font-size:14px;line-height:1.6;color:#333">{chk}</ul></td></tr>
-<tr><td align="center" style="padding:22px 24px"><a href="{url}" style="display:inline-block;padding:12px 22px;background:#1f3864;color:#ffffff;text-decoration:none;font-size:15px;font-weight:700;{font}">웹에서 전문과 출처 보기</a></td></tr>
+<tr><td align="center" style="padding:22px 24px"><a href="{e(utm(url, issue['date'], 'cta'))}" style="display:inline-block;padding:12px 22px;background:#1f3864;color:#ffffff;text-decoration:none;font-size:15px;font-weight:700;{font}">웹에서 전문과 출처 보기</a></td></tr>
 <tr><td style="padding:14px 24px 20px;border-top:1px solid #e3e6ec;{font}font-size:12px;line-height:1.6;color:#777">
-발행: {e(PUBLISHER)} · {CONTACT} · <a href="{HOME}" style="color:#777">huntbae.com</a><br>
+발행: {e(PUBLISHER)} · {CONTACT} · <a href="{e(utm(HOME, issue['date'], 'footer-home'))}" style="color:#777">huntbae.com</a><br>
 요약은 발행인이 새로 쓴 글이며 수치는 웹 전문에 표기한 출처 기준입니다. 투자 권유가 아닙니다.<br>
 더 이상 받지 않으시려면 <a href="{{{{UNSUBSCRIBE_URL}}}}" style="color:#777">수신거부</a>를 눌러 주십시오. To unsubscribe, <a href="{{{{UNSUBSCRIBE_URL}}}}" style="color:#777">click here</a>.
 </td></tr>
 </table></td></tr></table>
 </body></html>
 """
+
+
+# ----------------------------------------------------------------- sitemap
+def render_sitemap(issues: list[dict]) -> str:
+    urls = [(SITE_URL + "/", issues[0]["date"]), (SITE_URL + "/archive/", issues[0]["date"]), (SITE_URL + "/about/", None)]
+    urls += [(SITE_URL + issue_path(i["date"]), i["date"]) for i in issues]
+    rows = ""
+    for u, d in urls:
+        lastmod = "<lastmod>" + d + "</lastmod>" if d else ""
+        rows += "<url><loc>" + e(u) + "</loc>" + lastmod + "</url>\n"
+    head = '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+    return head + rows + "</urlset>\n"
 
 
 # --------------------------------------------------------------------- main
@@ -403,6 +450,8 @@ def main() -> int:
     write("/about/index.html", render_about())
     write("/subscribe/index.html", render_subscribe())
     write("/feed.xml", render_feed(issues))
+    write("/sitemap.xml", render_sitemap(issues))
+    write("/robots.txt", f"User-agent: *\nAllow: /\nSitemap: {SITE_URL}/sitemap.xml\n")
     print(f"built {len(issues)} issue(s); latest {issues[0]['date']}")
     return 0
 

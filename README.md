@@ -14,6 +14,15 @@
 | `assets/style.css` | 웹 스타일 |
 | `CNAME` | `brief.huntbae.com` |
 
+## 방문 통계
+
+- `site.json`의 `ga_measurement_id`(Google 애널리틱스 4 측정 ID)가 있으면 빌드가 모든 웹 페이지에 측정 코드와 `assets/track.js`를 넣습니다. 값을 비우면 측정하지 않습니다.
+- `assets/track.js`는 기사 단위 표식을 보냅니다: `article_view`(기사 읽음), `more_open`(더보기 펼침), `source_click`(출처·공고 링크), `subscribe_click`(구독 링크). 공통 값은 `issue_date`, `section_id`, `article_id`, `article_title`입니다.
+- 메일 요약판에는 스크립트를 넣지 않고, 사이트로 오는 링크에 `utm_source=newsletter&utm_medium=email&utm_campaign=morning-radar-날짜` 표식만 붙입니다. 누가 눌렀는지는 담지 않습니다.
+- 본인 방문을 빼려면 그 브라우저로 `https://brief.huntbae.com/?notrack=1`을 한 번 엽니다(`?notrack=0`으로 해제).
+- 수집 고지는 `/about/#stats`와 각 페이지 하단에 있습니다.
+- `sitemap.xml`과 `robots.txt`도 빌드가 만듭니다.
+
 ## 발행 방법
 
 1. `data/issues/`에 새 회차 JSON을 추가합니다(아래 스키마).
