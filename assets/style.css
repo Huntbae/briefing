@@ -77,3 +77,34 @@ table { width: 100%; border-collapse: collapse; font-size: 15px; }
 .impact dd { margin: 0; }
 .impact .note { font-size: 13px; color: var(--muted); margin: 8px 0 10px; }
 @media (max-width: 560px) { .impact dl { grid-template-columns: 1fr; } .impact dd { margin-bottom: 6px; } }
+/* 공고 전체(/gonggo/) */
+.more { font-size: 15px; margin: 10px 0 0; }
+.more a { font-weight: 600; }
+.gfilter { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; align-items: center; }
+.gfilter input[type="search"] { grid-column: 1 / -1; }
+.gfilter input[type="search"], .gfilter select {
+  width: 100%; font: inherit; font-size: 15px; padding: 9px 10px; border: 1px solid #c9ced8; border-radius: 6px; background: #fff; color: var(--ink);
+}
+.gfilter label { grid-column: 1 / -1; font-size: 14px; color: var(--muted); }
+.gchips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.gchips a { font-size: 13px; text-decoration: none; padding: 3px 9px; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); white-space: nowrap; }
+.gchips a b { color: var(--accent2); }
+.ggrp { border: 1px solid var(--line); border-radius: 6px; margin: 8px 0; padding: 0 12px; scroll-margin-top: 64px; }
+.ggrp > summary { cursor: pointer; padding: 10px 0; font-weight: 700; color: var(--accent); }
+.ggrp[open] > summary { border-bottom: 1px solid var(--line); }
+.ggrp .gcnt { color: var(--accent2); }
+.gtab { font-size: 15px; }
+.gtab th { font-size: 13px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+.gtab td { line-height: 1.5; }
+.gtab td a { text-decoration: none; font-weight: 600; }
+.gtab td a:hover { text-decoration: underline; }
+.gtab .dday.open { color: var(--muted); font-weight: 600; font-size: 13px; }
+.gtab .when { font-size: 13px; color: var(--muted); min-width: 5.5em; }
+.gtab tr:last-child td { border-bottom: 0; }
+@media (max-width: 600px) {
+  .gfilter { grid-template-columns: 1fr; }
+  .gtab thead { display: none; }
+  .gtab .when { min-width: 4.5em; }
+  .ggrp { padding: 0 8px; }
+}
+[hidden] { display: none !important; }
