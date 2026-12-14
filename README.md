@@ -7,7 +7,11 @@
 | 경로 | 내용 |
 | --- | --- |
 | `data/issues/YYYY-MM-DD.json` | 회차 원고(유일한 원본) |
-| `build.py` | 원고 JSON → 웹 페이지·RSS·메일 HTML 생성(표준 라이브러리만 사용) |
+| `data/gonggo.json` | 정부·지자체 접수 중 공고 전체(수집기가 만드는 파일) |
+| `collect_gonggo.py` | 기업마당·K-Startup·IRIS에서 접수 중 공고를 모아 `data/gonggo.json` 생성(표준 라이브러리만 사용) |
+| `build.py` | 원고 JSON → 웹 페이지·RSS·메일 HTML·공고 전체 페이지 생성(표준 라이브러리만 사용) |
+| `gonggo/index.html` | 공고 전체 페이지(빌드 산출물). 검색·조건 고르기는 `assets/gonggo.js` |
+| `.github/workflows/build.yml` | `data/`·`build.py`·`assets/`가 바뀌면 빌드해서 산출물을 `main`에 커밋 |
 | `YYYY/MM/DD/index.html` | 회차 전문(빌드 산출물) |
 | `mail/YYYY-MM-DD.html` | 메일 요약판. `{{UNSUBSCRIBE_URL}}`은 발송 스크립트가 구독자별로 치환 |
 | `feed.xml` | RSS 2.0 |
@@ -25,9 +29,12 @@
 
 ## 발행 방법
 
-1. `data/issues/`에 새 회차 JSON을 추가합니다(아래 스키마).
-2. `python3 -I build.py`를 실행합니다.
-3. 원고와 빌드 산출물을 함께 커밋하고 `main`에 푸시하면 GitHub Pages가 배포합니다.
+1. `python3 -I collect_gonggo.py`로 `data/gonggo.json`을 갱신합니다(공고 전체 페이지용. 국내 망에서 실행).
+2. `data/issues/`에 새 회차 JSON을 추가합니다(아래 스키마).
+3. `python3 -I build.py`로 오류가 없는지 확인합니다.
+4. `data/gonggo.json`과 회차 JSON을 `main`에 올리면 GitHub Actions(`사이트 빌드`)가 `build.py`를 실행해 산출물을 커밋하고, GitHub Pages가 배포합니다. 산출물을 직접 빌드해 함께 커밋해도 됩니다.
+
+공고 전체 페이지(`/gonggo/`)는 `data/gonggo.json`이 있을 때만 만들어지며, 상단 메뉴와 회차의 공고 레이더 아래에 링크가 붙습니다. 수집 건수가 비정상적으로 적으면 수집기는 기존 파일을 덮어쓰지 않습니다.
 
 `"draft": true`인 회차는 빌드에서 제외됩니다.
 

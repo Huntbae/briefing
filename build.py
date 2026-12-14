@@ -8,6 +8,7 @@ data/issues/YYYY-MM-DD.json 을 읽어 다음을 만든다.
   - /about/index.html       소개·구독·개인정보 안내
   - /feed.xml               RSS 2.0
   - /mail/YYYY-MM-DD.html   메일 요약판(Apps Script가 가져가 발송)
+  - /gonggo/index.html      정부·지자체 접수 중 공고 전체(data/gonggo.json 이 있을 때)
   - /sitemap.xml, /robots.txt  검색엔진용 목록
 
 방문 통계: site.json 의 ga_measurement_id 가 있으면 모든 웹 페이지에 Google 애널리틱스 4 코드와
@@ -86,6 +87,21 @@ def issue_path(iso: str) -> str:
     return f"/{y}/{m}/{d}/"
 
 
+def load_gonggo() -> dict | None:
+    """collect_gonggo.py 가 만든 공고 전체 목록. 없거나 비어 있으면 None."""
+    p = ROOT / "data" / "gonggo.json"
+    if not p.exists():
+        return None
+    with p.open(encoding="utf-8") as f:
+        g = json.load(f)
+    return g if g.get("items") else None
+
+
+GONGGO = load_gonggo()
+GONGGO_PATH = "/gonggo/"
+NAV_GONGGO = f'<a href="{GONGGO_PATH}">공고</a>' if GONGGO else ""
+
+
 def load_issues() -> list[dict]:
     issues = []
     for p in sorted(DATA.glob("*.json")):
@@ -99,7 +115,7 @@ def load_issues() -> list[dict]:
 
 
 # ---------------------------------------------------------------- web pages
-def page(title: str, body: str, description: str = TAGLINE, canonical: str = SITE_URL + "/") -> str:
+def page(title: str, body: str, description: str = TAGLINE, canonical: str = SITE_URL + "/", head_extra: str = "") -> str:
     return f"""<!DOCTYPE html>
 <html lang="ko">
 <head>
@@ -115,12 +131,12 @@ def page(title: str, body: str, description: str = TAGLINE, canonical: str = SIT
 <link rel="alternate" type="application/rss+xml" title="{BRAND}" href="/feed.xml">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
 <link rel="stylesheet" href="/assets/style.css">
-{ANALYTICS_HEAD}</head>
+{ANALYTICS_HEAD}{head_extra}</head>
 <body>
 <header class="site-head">
   <div class="wrap head-row">
     <a class="brand" href="/">{BRAND}</a>
-    <nav><a href="/archive/">아카이브</a><a href="/about/">소개·구독</a><a href="/feed.xml">RSS</a></nav>
+    <nav>{NAV_GONGGO}<a href="/archive/">아카이브</a><a href="/about/">소개·구독</a><a href="/feed.xml">RSS</a></nav>
   </div>
 </header>
 <main class="wrap">
@@ -217,7 +233,7 @@ def render_issue_body(issue: dict) -> str:
         for r in issue["radar"]
     )
     parts.append(
-        f'<section id="radar"><h2>공고·마감 레이더</h2><table class="radar"><thead><tr><th>남은 날</th><th>공고</th><th>마감</th></tr></thead><tbody>{radar_rows}</tbody></table></section>'
+        f'<section id="radar"><h2>공고·마감 레이더</h2><table class="radar"><thead><tr><th>남은 날</th><th>공고</th><th>마감</th></tr></thead><tbody>{radar_rows}</tbody></table>{gonggo_link()}</section>'
     )
 
     cal = "".join(f"<li><strong>{short(c['date'])}</strong> {e(c['event'])}</li>" for c in issue["calendar"])
@@ -232,6 +248,143 @@ def render_issue_body(issue: dict) -> str:
          '<section class="cta"><p>매일 아침 메일로 받아 보시려면 <a href="/about/">구독 안내</a>를 확인하십시오.</p></section></article>')
     )
     return "\n".join(parts)
+
+
+def gonggo_link() -> str:
+    """회차의 공고 레이더 아래에 붙는 '공고 전체' 안내. 목록이 없으면 싣지 않는다."""
+    if not GONGGO:
+        return ""
+    return (f'<p class="more"><a href="{GONGGO_PATH}">정부·지자체 접수 중 공고 전체 보기 →</a> '
+            '<span class="muted">중앙부처·17개 시도·창업·연구개발 공고를 소관별로 정리했습니다.</span></p>')
+
+
+# ------------------------------------------------------- 공고 전체(/gonggo/)
+def gdate(iso: str, base_year: int) -> str:
+    d = dt.date.fromisoformat(iso)
+    if d.year != base_year:
+        return f"{d.year}.{d.month}.{d.day}"
+    return f"{d.month}/{d.day}({WEEKDAYS[d.weekday()]})"
+
+
+SRC_LABEL = {"bizinfo": "기업마당", "kstartup": "K-Startup", "iris": "IRIS"}
+
+
+def gonggo_row(it: dict, today: str, show_org: bool = False) -> str:
+    base_year = int(today[:4])
+    end = it.get("end")
+    dd = dday(today, end) if end else "상시·수시"
+    when = gdate(end, base_year) if end else e(it.get("period") or "공고문 확인")
+    bits = []
+    if it.get("org") and (show_org or it["src"] == "kstartup"):
+        bits.append(it["org"])
+    if it.get("agency") and it["agency"] != it.get("org"):
+        bits.append(it["agency"])
+    if it.get("field"):
+        bits.append(it["field"])
+    bits.append(SRC_LABEL.get(it["src"], it["src"]))
+    grp = "창업(K-Startup)" if it["src"] == "kstartup" else it["level"]
+    return (
+        f'<tr data-end="{e(end or "")}" data-reg="{e(it.get("reg") or "")}" data-f="{e(it.get("field") or "")}" '
+        f'data-g="{e(grp)}" data-o="{e(it.get("region") if it["level"] == "지자체" and it["src"] != "kstartup" else it.get("org") or "")}">'
+        f'<td class="dday{"" if end else " open"}">{dd}</td>'
+        f'<td><a href="{e(it["url"])}" rel="noopener" target="_blank">{e(it["title"])}</a><br>'
+        f'<span class="muted">{e(" · ".join(bits))}</span></td>'
+        f'<td class="when">{when}</td></tr>'
+    )
+
+
+def gonggo_table(rows: list[dict], today: str, show_org: bool = False) -> str:
+    dated = sorted((r for r in rows if r.get("end")), key=lambda r: (r["end"], r["title"]))
+    undated = sorted((r for r in rows if not r.get("end")), key=lambda r: (r.get("reg") or "", r["title"]), reverse=True)
+    body = "".join(gonggo_row(r, today, show_org) for r in dated + undated)
+    return ('<table class="radar gtab"><thead><tr><th>남은 날</th><th>공고</th><th>마감</th></tr></thead>'
+            f'<tbody>{body}</tbody></table>')
+
+
+def gonggo_group(gid: str, name: str, rows: list[dict], today: str, show_org: bool = False) -> str:
+    return (f'<details class="ggrp" id="{gid}"><summary>{e(name)} <span class="gcnt">{len(rows)}</span>건</summary>'
+            f'{gonggo_table(rows, today, show_org)}</details>')
+
+
+def render_gonggo(g: dict) -> str:
+    today = g["date"]
+    t = dt.date.fromisoformat(today)
+    items = [i for i in g["items"] if not (i.get("end") and i["end"] < today)]
+    week = (t + dt.timedelta(days=7)).isoformat()
+    since = (t - dt.timedelta(days=7)).isoformat()
+    urgent = [i for i in items if i.get("end") and i["end"] <= week]
+    fresh = [i for i in items if (i.get("reg") or "") >= since]
+
+    central = [i for i in items if i["src"] != "kstartup" and i["level"] == "중앙부처"]
+    local = [i for i in items if i["src"] != "kstartup" and i["level"] == "지자체"]
+    startup = [i for i in items if i["src"] == "kstartup"]
+
+    def bucket(rows: list[dict], key: str) -> list[tuple[str, list[dict]]]:
+        m: dict[str, list[dict]] = {}
+        for r in rows:
+            m.setdefault(r.get(key) or "기타", []).append(r)
+        return sorted(m.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+
+    central_b, local_b, startup_b = bucket(central, "org"), bucket(local, "region"), bucket(startup, "level")
+
+    def chips(prefix: str, buckets: list[tuple[str, list[dict]]]) -> str:
+        return "".join(f'<a href="#{prefix}{n}">{e(name)} <b>{len(rows)}</b></a>' for n, (name, rows) in enumerate(buckets, 1))
+
+    def groups(prefix: str, buckets: list[tuple[str, list[dict]]]) -> str:
+        return "".join(gonggo_group(f"{prefix}{n}", name, rows, today) for n, (name, rows) in enumerate(buckets, 1))
+
+    fields = bucket(items, "field")
+    f_opts = "".join(f'<option value="{e(n)}">{e(n)} ({len(r)})</option>' for n, r in fields)
+    g_opts = (f'<option value="g:중앙부처">중앙부처 전체 ({len(central)})</option>'
+              f'<option value="g:지자체">지자체 전체 ({len(local)})</option>'
+              f'<option value="g:창업(K-Startup)">창업(K-Startup) ({len(startup)})</option>'
+              '<optgroup label="시도별">'
+              + "".join(f'<option value="o:{e(n)}">{e(n)} ({len(r)})</option>' for n, r in local_b)
+              + '</optgroup><optgroup label="부처별">'
+              + "".join(f'<option value="o:{e(n)}">{e(n)} ({len(r)})</option>' for n, r in central_b)
+              + "</optgroup>")
+
+    srcs = " · ".join(
+        f'<a href="{e(s["url"])}" rel="noopener" target="_blank">{e(s["name"])}</a> {s["collected"]:,}건' for s in g["sources"]
+    )
+    dup = g.get("duplicates_removed", 0)
+    body = f"""<article class="issue gonggo" data-date="{e(today)}">
+<p class="meta">공고 전체 · {kdate(today)} · 기준 {e(g['updated'])}</p>
+<h1>정부·지자체 사업공고 전체</h1>
+<p class="lead">중앙부처와 17개 시도, 창업·연구개발 분야에서 지금 접수 중인 공고 {len(items):,}건을 소관별로 정리했습니다. 공고명을 누르면 원문으로 이동합니다.</p>
+<section><h2>한눈에</h2><div class="nums">
+<div class="num"><div class="v">{len(items):,}건</div><div class="l">접수 중 공고</div><div class="n">중앙부처 {len(central):,} · 지자체 {len(local):,} · 창업(K-Startup) {len(startup):,}</div></div>
+<div class="num"><div class="v">{len(urgent):,}건</div><div class="l">7일 안에 마감</div><div class="n">{gdate(today, t.year)}부터 {gdate(week, t.year)}까지 마감하는 공고</div></div>
+<div class="num"><div class="v">{len(fresh):,}건</div><div class="l">최근 7일 새 공고</div><div class="n">{gdate(since, t.year)} 이후 등록된 공고</div></div>
+</div></section>
+<section id="gfind"><h2>찾기</h2>
+<div class="gfilter">
+<input type="search" id="gq" placeholder="공고명·기관 검색 (예: 스마트공장, 수출, 횡성)" aria-label="공고 검색">
+<select id="gg" aria-label="소관"><option value="">소관 전체</option>{g_opts}</select>
+<select id="gf" aria-label="분야"><option value="">분야 전체</option>{f_opts}</select>
+<select id="gd" aria-label="마감"><option value="">마감 전체</option><option value="7">7일 안에 마감</option><option value="30">30일 안에 마감</option><option value="dated">마감일이 정해진 공고</option><option value="open">상시·예산 소진 시까지</option></select>
+<label><input type="checkbox" id="gn"> 최근 7일 새 공고만</label>
+</div>
+<p class="muted" id="gstat">소관 이름을 누르면 목록이 펼쳐집니다. 검색하거나 조건을 고르면 맞는 공고만 보입니다.</p>
+</section>
+<section id="urgent"><h2>7일 안에 마감</h2>
+<details class="ggrp" id="g-urgent" open><summary>마감 임박 <span class="gcnt">{len(urgent)}</span>건</summary>{gonggo_table(urgent, today, True)}</details></section>
+<section id="central"><h2>중앙부처 {len(central):,}건</h2>
+<p class="gchips">{chips('c', central_b)}</p>{groups('c', central_b)}</section>
+<section id="local"><h2>지자체 {len(local):,}건</h2>
+<p class="gchips">{chips('l', local_b)}</p>{groups('l', local_b)}</section>
+<section id="startup"><h2>창업지원(K-Startup) {len(startup):,}건</h2>
+<p class="muted">K-Startup에 올라온 모집 중 공고입니다. 운영 주체별로 나눴습니다.</p>{groups('s', startup_b)}</section>
+<section><h2>수집 기준</h2><ul>
+<li>출처: {srcs}. 같은 공고가 여러 곳에 올라온 {dup}건은 하나만 남겼습니다.</li>
+<li>각 사이트에서 '접수 중·모집 중'으로 표시된 공고만 담았습니다. 마감일이 지난 공고는 자동으로 빠집니다.</li>
+<li>마감 칸의 '예산 소진시까지', '상시 접수' 등은 원문 표기를 그대로 옮긴 것입니다. 신청 자격과 정확한 마감 시각은 반드시 공고문에서 확인하십시오.</li>
+<li>나라장터 입찰공고와 개인 대상 복지 사업은 담지 않았습니다. 평일 아침 회차 발행 때 함께 갱신합니다.</li>
+</ul></section>
+</article>"""
+    desc = f"중앙부처·17개 시도·창업·연구개발 분야 접수 중 공고 {len(items):,}건을 소관별·마감일순으로 정리했습니다. 기준 {g['updated']}"
+    return page(f"정부·지자체 사업공고 전체 — {BRAND}", body, desc, SITE_URL + GONGGO_PATH,
+                head_extra='<script defer src="/assets/gonggo.js"></script>\n')
 
 
 def render_index(issues: list[dict]) -> str:
@@ -298,6 +451,7 @@ def render_about() -> str:
 <li>오늘의 숫자 3개와 시장 지표</li>
 <li>경제·시장, 테크·AI, 모빌리티·스마트시티 주요 소식과 “우리 회사는” 한 줄</li>
 <li>지원사업·입찰·의견수렴 공고의 마감 D-day</li>
+{'<li>정부·지자체 접수 중 공고 전체 목록(<a href="' + GONGGO_PATH + '">공고</a>). 기업마당·K-Startup·IRIS 기준으로 평일 아침 갱신합니다.</li>' if GONGGO else ''}
 <li>이번 주 경영자 체크리스트</li></ul></section>
 <section><h2>편집 원칙</h2><ul>
 <li>전날 24시까지의 정보를 기준으로 하며, 새벽 속보는 따로 표시합니다.</li>
@@ -387,6 +541,10 @@ def render_mail(issue: dict) -> str:
         else ""
     )
     sample = " (견본)" if issue.get("sample") else ""
+    gonggo_mail = (
+        f'<p style="margin:8px 0 0;{font}font-size:13px"><a href="{e(utm(SITE_URL + GONGGO_PATH, issue["date"], "gonggo"))}" style="color:#4472c4">정부·지자체 접수 중 공고 전체 보기 &rarr;</a></p>'
+        if GONGGO else ""
+    )
     return f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>[{BRAND}] {short(issue['date'])} {e(issue['headline'])}</title></head>
 <body style="margin:0;padding:0;background:#f3f4f7">
@@ -402,7 +560,7 @@ def render_mail(issue: dict) -> str:
 <tr><td style="padding:16px 24px 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">{mkt}</table></td></tr>
 {''.join(secs)}
 <tr><td style="padding:18px 24px 0;{font}"><p style="margin:0 0 6px;font-size:12px;font-weight:700;color:#4472c4;letter-spacing:1px">공고·마감 레이더</p>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{radar}</table></td></tr>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{radar}</table>{gonggo_mail}</td></tr>
 <tr><td style="padding:18px 24px 0;{font}"><p style="margin:0 0 6px;font-size:12px;font-weight:700;color:#4472c4;letter-spacing:1px">경영자 체크리스트</p>
 <ul style="margin:0;padding-left:18px;font-size:14px;line-height:1.6;color:#333">{chk}</ul></td></tr>
 <tr><td align="center" style="padding:22px 24px"><a href="{e(utm(url, issue['date'], 'cta'))}" style="display:inline-block;padding:12px 22px;background:#1f3864;color:#ffffff;text-decoration:none;font-size:15px;font-weight:700;{font}">웹에서 전문과 출처 보기</a></td></tr>
@@ -419,6 +577,8 @@ def render_mail(issue: dict) -> str:
 # ----------------------------------------------------------------- sitemap
 def render_sitemap(issues: list[dict]) -> str:
     urls = [(SITE_URL + "/", issues[0]["date"]), (SITE_URL + "/archive/", issues[0]["date"]), (SITE_URL + "/about/", None)]
+    if GONGGO:
+        urls.append((SITE_URL + GONGGO_PATH, GONGGO["date"]))
     urls += [(SITE_URL + issue_path(i["date"]), i["date"]) for i in issues]
     rows = ""
     for u, d in urls:
@@ -449,10 +609,13 @@ def main() -> int:
     write("/archive/index.html", render_archive(issues))
     write("/about/index.html", render_about())
     write("/subscribe/index.html", render_subscribe())
+    if GONGGO:
+        write(GONGGO_PATH + "index.html", render_gonggo(GONGGO))
     write("/feed.xml", render_feed(issues))
     write("/sitemap.xml", render_sitemap(issues))
     write("/robots.txt", f"User-agent: *\nAllow: /\nSitemap: {SITE_URL}/sitemap.xml\n")
-    print(f"built {len(issues)} issue(s); latest {issues[0]['date']}")
+    print(f"built {len(issues)} issue(s); latest {issues[0]['date']}"
+          + (f"; gonggo {len(GONGGO['items'])} item(s) as of {GONGGO['updated']}" if GONGGO else ""))
     return 0
 
 
