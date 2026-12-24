@@ -8,13 +8,19 @@
 
 외부 패키지 없이 표준 라이브러리만 쓴다. 실행: python3 -I collect_gonggo.py
 수집 건수가 비정상적으로 적으면(사이트 장애 등) 기존 파일을 덮어쓰지 않고 오류로 끝낸다.
+
+기업마당은 쪽을 쉬지 않고 연달아 요청하면 접속이 한동안 막힌다(2026-12-24·25 사례).
+그래서 쪽마다 몇 초씩 쉬며 천천히 받는다. 전체 수집에 5분 안팎이 걸린다.
+중간에 막히면 여러 번 두드리지 않고 한 번만 다시 시도한 뒤 오류로 끝낸다.
 """
 from __future__ import annotations
 
 import datetime as dt
 import html
+import http.cookiejar
 import json
 import pathlib
+import random
 import re
 import sys
 import time
@@ -29,6 +35,11 @@ UA = {
     "Accept-Language": "ko-KR,ko;q=0.9",
 }
 MIN_BIZINFO = 300  # 이보다 적게 모이면 수집 실패로 본다
+BIZ_PAUSE = (2.5, 4.0)  # 기업마당 쪽 사이 쉬는 시간(초) 범위
+BIZ_RETRY_WAIT = 45  # 기업마당 쪽이 실패했을 때 한 번 다시 시도하기 전 기다리는 시간(초)
+
+# 브라우저처럼 쿠키를 유지한다(쪽마다 새 방문자로 보이지 않게)
+OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
 REGION_SHORT = {
     "서울특별시": "서울", "부산광역시": "부산", "대구광역시": "대구", "인천광역시": "인천",
@@ -39,20 +50,24 @@ REGION_SHORT = {
 }
 
 
-def fetch(url: str, data: bytes | None = None, tries: int = 3) -> str:
+def fetch(url: str, data: bytes | None = None, tries: int = 3, wait: float | None = None,
+          referer: str | None = None, timeout: int = 40) -> str:
     last = None
     for n in range(tries):
         try:
             headers = dict(UA)
+            if referer:
+                headers["Referer"] = referer
             if data is not None:
                 headers["X-Requested-With"] = "XMLHttpRequest"
                 headers["Content-Type"] = "application/x-www-form-urlencoded; charset=UTF-8"
             req = urllib.request.Request(url, data=data, headers=headers)
-            with urllib.request.urlopen(req, timeout=40) as r:
+            with OPENER.open(req, timeout=timeout) as r:
                 return r.read().decode("utf-8", "replace")
         except Exception as ex:  # noqa: BLE001 - 재시도 후 마지막 오류를 올린다
             last = ex
-            time.sleep(2 + n * 3)
+            if n + 1 < tries:
+                time.sleep(wait if wait is not None else 2 + n * 3)
     raise RuntimeError(f"가져오기 실패: {url} ({last!r})")
 
 
@@ -77,8 +92,10 @@ def collect_bizinfo() -> list[dict]:
     base = "https://www.bizinfo.go.kr/sii/siia/selectSIIA200View.do?rows=15&schEndAt=N&cpage="
     items: dict[str, dict] = {}
     page, total_pages = 1, 1
+    list_url = "https://www.bizinfo.go.kr/sii/siia/selectSIIA200View.do"
     while page <= total_pages and page <= 400:
-        h = fetch(base + str(page))
+        # 실패하면 한 번만, 충분히 기다렸다가 다시 시도한다(연달아 두드리면 차단이 길어진다)
+        h = fetch(base + str(page), tries=2, wait=BIZ_RETRY_WAIT, referer=list_url, timeout=30)
         m = re.search(r"<tbody>(.*?)</tbody>", h, re.S)
         rows = re.split(r"<tr[^>]*>", m.group(1))[1:] if m else []
         got = 0
@@ -113,8 +130,11 @@ def collect_bizinfo() -> list[dict]:
             }
         if got == 0:
             break
+        if page == 1 or page % 10 == 0 or page == total_pages:
+            print(f"기업마당 {page}/{total_pages}쪽, 누적 {len(items)}건", file=sys.stderr, flush=True)
         page += 1
-        time.sleep(0.15)
+        if page <= total_pages:
+            time.sleep(random.uniform(*BIZ_PAUSE))
     return list(items.values())
 
 
@@ -161,7 +181,7 @@ def collect_kstartup() -> list[dict]:
             }
         if not lis or len(items) == before:
             break
-        time.sleep(0.15)
+        time.sleep(random.uniform(0.8, 1.5))
     return list(items.values())
 
 
@@ -198,7 +218,11 @@ def norm(title: str) -> str:
 
 
 def main() -> int:
-    biz = collect_bizinfo()
+    try:
+        biz = collect_bizinfo()
+    except Exception as ex:  # noqa: BLE001
+        print(f"기업마당 수집 중 끊겼습니다. 저장하지 않습니다. 바로 다시 실행하지 마십시오(차단이 길어집니다). {ex}", file=sys.stderr)
+        return 1
     if len(biz) < MIN_BIZINFO:
         print(f"기업마당 수집 건수가 너무 적습니다({len(biz)}건). 저장하지 않습니다.", file=sys.stderr)
         return 1
